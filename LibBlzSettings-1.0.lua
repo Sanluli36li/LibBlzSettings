@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010005
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010006
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -587,7 +587,12 @@ local CONTROL_TYPE_METADATA = {
     }
 }
 
-local registeredCategories = {}
+-- 挂在库表上: LibStub 载入更高 MINOR 时会重新执行本文件, 若用局部表, 旧分类的引用就丢了,
+-- 之后 OpenToCategory 再也找不到它们
+if not LibBlzSettings.registeredCategories then
+    LibBlzSettings.registeredCategories = {}
+end
+local registeredCategories = LibBlzSettings.registeredCategories
 
 function LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, varType, name)
 
