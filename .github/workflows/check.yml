@@ -1,0 +1,31 @@
+name: Check
+
+on:
+  push:
+    branches:
+      - '1.0'
+    tags:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Clone project
+        uses: actions/checkout@v4
+
+      - name: Install Lua 5.1 and libxml2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.1 libxml2-utils
+
+      - name: Check Lua syntax
+        run: |
+          lua5.1 -e 'assert(loadfile("LibBlzSettings-1.0.lua"))'
+          lua5.1 -e 'assert(loadfile("ExtraControls.lua"))'
+
+      - name: Check XML well-formedness
+        run: xmllint --noout LibBlzSettings-1.0.xml
