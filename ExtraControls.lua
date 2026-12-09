@@ -55,13 +55,15 @@ function LibBlzSettingsEditboxControlMixin:OnLoad()
     DefaultTooltipMixin.OnLoad(self.Editbox)
     self.tooltipXOffset = 0
 
+    -- 左边贴着标签区, 右边跟着行宽自适应, 不再写死宽度
     self.Editbox:SetPoint("LEFT", self, "CENTER", -72, 0)
-    self.Editbox:SetSize(280, 26)
+    self.Editbox:SetPoint("RIGHT", self, "RIGHT", -24, 0)
+    self.Editbox:SetHeight(26)
     self.Editbox:SetAutoFocus(false)
 
-    self.Editbox.Left:SetHeight(26)
-    self.Editbox.Right:SetHeight(26)
-    self.Editbox.Middle:SetHeight(26)
+    for _, region in pairs({self.Editbox.Left, self.Editbox.Right, self.Editbox.Middle}) do
+        region:SetHeight(26)
+    end
 
     self.Editbox:SetScript("OnEnable", function (editbox)
         editbox:SetTextColor(1, 1, 1)
@@ -210,13 +212,15 @@ function LibBlzSettingsCheckboxEditboxControlMixin:OnLoad()
     DefaultTooltipMixin.OnLoad(self.Editbox)
     self.tooltipXOffset = 0
 
+    -- 左边跟着复选框, 右边跟着行宽自适应
     self.Editbox:SetPoint("LEFT", self.Checkbox, "RIGHT", 10, 0)
-    self.Editbox:SetSize(280, 26)
+    self.Editbox:SetPoint("RIGHT", self, "RIGHT", -24, 0)
+    self.Editbox:SetHeight(26)
     self.Editbox:SetAutoFocus(false)
 
-    self.Editbox.Left:SetHeight(26)
-    self.Editbox.Right:SetHeight(26)
-    self.Editbox.Middle:SetHeight(26)
+    for _, region in pairs({self.Editbox.Left, self.Editbox.Right, self.Editbox.Middle}) do
+        region:SetHeight(26)
+    end
 
     self.Editbox:SetScript("OnEnable", function (editbox)
         editbox:SetTextColor(1, 1, 1)
