@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010004
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010005
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -23,7 +23,7 @@ LibBlzSettings.CONTROL_TYPE = {
     SLIDER = 2,                         -- 滑动条
     DROPDOWN = 3,                       -- 下拉菜单
     -- EDITBOX = 4,                        -- 输入框(预留)
-    -- COLOR = 5,                          -- 颜色选择
+    COLOR = 5,                          -- 颜色选择(使用暴雪 SettingsColorSwatchControlTemplate)
     -- UI Element                       界面元素
     BUTTON = 9,                         -- 按钮
     SECTION_HEADER = 10,                -- 表头文字
@@ -75,6 +75,25 @@ end
 
 -- 前置声明: 定义在文件后半部分, 但下拉菜单的参数校验器需要在上面引用
 local ValidateOption
+
+-- 颜色值的格式转换
+-- 本库存档只用 "#rrggbb"; 暴雪的 SettingsColorSwatchControlTemplate 只接受
+-- 8 位十六进制的 "AARRGGBB"(CreateColorFromHexString 有长度断言), 所以中间转一层.
+-- 暴雪控件不支持 alpha, 这里也不做任何 alpha 转换.
+local function HexToSwatchColor(value)
+    local hex = type(value) == "string" and value:match("^#?(%x+)$")
+    if hex and #hex == 6 then
+        return "FF"..string.upper(hex)
+    end
+    return "FFFFFFFF"
+end
+
+local function SwatchColorToHex(value)
+    if type(value) == "string" and #value == 8 and value:match("^%x+$") then
+        return "#"..string.lower(value:sub(3, 8))
+    end
+    return "#ffffff"
+end
 
 local SETTING_TYPE_REQUIRE = {
     [SETTING_TYPE.ADDON_VARIABLE] = {},
@@ -199,6 +218,74 @@ local CONTROL_TYPE_METADATA = {
             end
 
             layout:AddInitializer(initializer)
+
+            return setting, initializer
+        end
+    },
+    [CONTROL_TYPE.COLOR] = {                    -- 颜色选择
+        -- 使用暴雪的 SettingsColorSwatchControlTemplate: 调用方不需要提供任何 XML 模板,
+        -- 颜色块的 tooltip 也由暴雪控件自己处理(SettingsColorSwatchMixin 已接好 OnEnter/OnLeave).
+        -- 存档格式是 "#rrggbb", 通过 proxy 设置项与控件的 "AARRGGBB" 互转.
+        -- 注意: 暴雪控件不支持 alpha, 这里也不保留 alpha
+        setting = {},
+        buildFunction = function (addOnName, category, layout, dataTbl, database)
+            local key = dataTbl.key
+            local variable = addOnName.."."..key
+
+            local rawGet, rawSet
+            if dataTbl.settingType == SETTING_TYPE.PROXY then
+                rawGet, rawSet = dataTbl.getValue, dataTbl.setValue
+            else
+                rawGet = function ()
+                    return database and database[key]
+                end
+                rawSet = function (value)
+                    if database then
+                        database[key] = value
+                    end
+                end
+            end
+
+            local setting = Settings.RegisterProxySetting(category, variable, Settings.VarType.String,
+                dataTbl.name or key, HexToSwatchColor(dataTbl.default),
+                function ()
+                    return HexToSwatchColor(rawGet())
+                end,
+                function (value)
+                    rawSet(SwatchColorToHex(value))
+                end)
+
+            -- 回调仍然按存档格式交给调用方, 和旧颜色控件的语义一致
+            if type(dataTbl.onValueChanged) == "function" then
+                local callback = dataTbl.onValueChanged
+                setting:SetValueChangedCallback(function (_, value)
+                    callback(SwatchColorToHex(value))
+                end)
+            end
+
+            local initializer = Settings.CreateColorSwatch(category, setting, dataTbl.tooltip)
+
+            -- 暴雪这个控件的 SetButtonState 是空实现(TODO 注释), 被父项或修改谓词禁用时色块仍可点;
+            -- 这里包一层 EvaluateState, 恢复旧颜色控件的禁用行为
+            local baseInitFrame = initializer.InitFrame
+            function initializer:InitFrame(frame)
+                local result = baseInitFrame(self, frame)
+
+                local baseEvaluateState = frame.EvaluateState
+                if baseEvaluateState and frame.ColorSwatch then
+                    frame.EvaluateState = function (control)
+                        baseEvaluateState(control)
+                        control.ColorSwatch:SetEnabled(control:IsEnabled())
+                    end
+                    frame:EvaluateState()
+                end
+
+                return result
+            end
+
+            if dataTbl.canSearch or dataTbl.canSearch == nil then
+                initializer:AddSearchTags(dataTbl.name)
+            end
 
             return setting, initializer
         end
