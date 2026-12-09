@@ -81,7 +81,7 @@ function LibBlzSettingsEditboxControlMixin:Init(initializer)
     self.Editbox:SetText(setting:GetValue())
     self.Editbox:SetTooltipFunc(initTooltip)
     self.Editbox:SetScript("OnTextChanged", function(editbox, userInput)
-        if userInput and not IMECandidatesFrame:IsShown() then  -- 限制: 用户输入/输入法框体未显示
+        if userInput and not (IMECandidatesFrame and IMECandidatesFrame:IsShown()) then  -- 限制: 用户输入/输入法框体未显示
             self:OnEditboxValueChanged(editbox:GetText())
         end
     end)
@@ -91,7 +91,13 @@ end
 
 function LibBlzSettingsEditboxControlMixin:OnSettingValueChanged(setting, value)
     SettingsControlMixin.OnSettingValueChanged(self, setting, value)
-    self.Editbox:SetText(value)
+
+    -- 只在文本真的变了才回写: 否则每输入一个字符都会触发这里,
+    -- SetText 会把光标顶到末尾, 没法在中间改字
+    value = value or ""
+    if self.Editbox:GetText() ~= value then
+        self.Editbox:SetText(value)
+    end
 end
 
 function LibBlzSettingsEditboxControlMixin:OnEditboxValueChanged(value)
@@ -247,7 +253,7 @@ function LibBlzSettingsCheckboxEditboxControlMixin:Init(initializer)
     self.Editbox:SetTooltipFunc(initEditboxTooltip)
     self.Editbox:SetText(editboxSetting:GetValue())
     self.Editbox:SetScript("OnTextChanged", function(editbox, userInput)
-        if userInput and not IMECandidatesFrame:IsShown() then  -- 限制: 用户输入/输入法框体未显示
+        if userInput and not (IMECandidatesFrame and IMECandidatesFrame:IsShown()) then  -- 限制: 用户输入/输入法框体未显示
             self:OnEditboxValueChanged(editbox:GetText())
         end
     end)
@@ -262,7 +268,11 @@ function LibBlzSettingsCheckboxEditboxControlMixin:Init(initializer)
 	self.cbrHandles:SetOnValueChangedCallback(cbSetting:GetVariable(), OnCheckboxSettingValueChanged)
 
 	local function OnEditboxSettingValueChanged(o, setting, value)
-		self.Editbox:SetText(value)
+		-- 同上: 只在外部改了值时才回写, 避免输入过程中光标跳到末尾
+		value = value or ""
+		if self.Editbox:GetText() ~= value then
+			self.Editbox:SetText(value)
+		end
 	end
 	self.cbrHandles:SetOnValueChangedCallback(editboxSetting:GetVariable(), OnEditboxSettingValueChanged)
 
@@ -383,11 +393,12 @@ CONTROL_TYPE.COLOR = 5
 LibBlzSettingsColorControlMixin = CreateFromMixins(SettingsControlMixin)
 
 local function GetHexColorFromRGBA(r, g, b, a)
-    if a and a >= 1 then
+    -- a 为 nil 时按不透明处理: 原来的 else 分支会拿 nil 做乘法直接报错
+    a = a or 1
+    if a >= 1 then
         return string.format("#%02x%02x%02x", r * 255, g * 255, b * 255)
-    else
-        return string.format("#%02x%02x%02x%02x", r * 255, g * 255, b * 255, a * 255)
     end
+    return string.format("#%02x%02x%02x%02x", r * 255, g * 255, b * 255, a * 255)
 end
 
 local function GetRGBAFromHexColor(hex)
@@ -443,6 +454,16 @@ function LibBlzSettingsColorControlMixin:OpenColorPicker()
 		self.ColorSwatch.Color:SetVertexColor(r,g,b, a)
 
 		self:GetSetting():SetValue(GetHexColorFromRGBA(r, g, b, a))
+	end
+
+	-- 拖动透明度滑条时实时更新, 否则只改 alpha 的话关闭选择器前看不到效果
+	info.opacityFunc = function ()
+		local r, g, b = ColorPickerFrame:GetColorRGB()
+		local a = ColorPickerFrame:GetColorAlpha()
+		if a then
+			self.ColorSwatch.Color:SetVertexColor(r, g, b, a)
+			self:GetSetting():SetValue(GetHexColorFromRGBA(r, g, b, a))
+		end
 	end
 
 	ColorPickerFrame:SetupColorPickerAndShow(info)
