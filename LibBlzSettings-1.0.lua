@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010006
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010007
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -13,7 +13,6 @@ if not LibBlzSettings then return end
 
 LibBlzSettings.SETTING_TYPE = {
     ADDON_VARIABLE = 1,
-    CONSOLE_VARIABLE = -1,
     PROXY = 2,
 }
 
@@ -527,7 +526,7 @@ local CONTROL_TYPE_METADATA = {
             local function OnOptionEnter(data)
                 if dataTbl.mediaType == lib.MediaType.FONT and LibBlzSettings.SharedMediaPreview.Font then
                     LibBlzSettings.SharedMediaPreview.Font:SetFont(data.value, 40, "OUTLINE")
-                    LibBlzSettings.SharedMediaPreview.Font:SetText((PREVIEW == "Preview" and PREVIEW) or (PREVIEW.." Preview"))
+                    LibBlzSettings.SharedMediaPreview.Font:SetText(PREVIEW or "Preview")
                 end
             end
 
@@ -562,7 +561,7 @@ local CONTROL_TYPE_METADATA = {
                     end
 
                     LibBlzSettings.SharedMediaPreview.Font:SetFont(setting:GetValue(), 40, "OUTLINE")
-                    LibBlzSettings.SharedMediaPreview.Font:SetText((PREVIEW == "Preview" and PREVIEW) or (PREVIEW.." Preview"))
+                    LibBlzSettings.SharedMediaPreview.Font:SetText(PREVIEW or "Preview")
                     LibBlzSettings.SharedMediaPreview.Font:Show()
                 end
 
