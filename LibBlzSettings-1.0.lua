@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010003
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010004
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -120,6 +120,16 @@ local CONTROL_TYPE_METADATA = {
             maxValue = "number",
             step = "number"
         },
+        validate = function (dataTbl)
+            -- step = 0 会让步数变成 inf, 两个步进按钮永久禁用; min > max 则是彻底错的范围
+            if dataTbl.step <= 0 then
+                return false, "step 必须大于 0"
+            end
+            if dataTbl.minValue > dataTbl.maxValue then
+                return false, "minValue 不能大于 maxValue"
+            end
+            return true
+        end,
         buildFunction = function (addOnName, category, layout, dataTbl, database)
             local setting = LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, Settings.VarType.Number)
 
@@ -505,13 +515,34 @@ function LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, 
     end
 
     local default = dataTbl.default
-    if varType ~= type(dataTbl.default) then
+    if default == nil then
+        -- 没写 default: 按类型给一个能用的值
         if varType == Settings.VarType.Boolean then
             default = false
         elseif varType == Settings.VarType.Number then
-            default = 1
+            default = dataTbl.minValue or 1
         elseif varType == Settings.VarType.String then
             default = ""
+        end
+    elseif type(default) ~= varType then
+        ReportConfigError(addOnName, dataTbl, ("default 是 %s, 与设置类型 %s 不符, 已按类型转换"):format(type(default), tostring(varType)))
+        if varType == Settings.VarType.Boolean then
+            -- 只有显式 true 才算开启, 避免 default = 1 被静默当成 false
+            default = default == true
+        elseif varType == Settings.VarType.Number then
+            default = tonumber(default) or dataTbl.minValue or 1
+        elseif varType == Settings.VarType.String then
+            default = tostring(default)
+        end
+    end
+
+    -- 数值默认值必须落在范围内: 暴雪不会替我们 clamp, 越界的滑块初始位置就是错的
+    if varType == Settings.VarType.Number then
+        if type(dataTbl.minValue) == "number" and default < dataTbl.minValue then
+            default = dataTbl.minValue
+        end
+        if type(dataTbl.maxValue) == "number" and default > dataTbl.maxValue then
+            default = dataTbl.maxValue
         end
     end
 
@@ -730,6 +761,14 @@ function Utils.CheckControl(dataTbl, controlType)
         end
     end
 
+    -- 跨字段校验(例如滑块的范围与步长)
+    if type(metadata.validate) == "function" then
+        local passed, reason = metadata.validate(dataTbl)
+        if not passed then
+            return false, reason
+        end
+    end
+
     return true
 end
 
@@ -781,8 +820,12 @@ local function SetupControl(addOnName, category, layout, dataTbl, database)
     -- 指定额外的表 (而不是分类使用的表) 来储存数据
     if type(dataTbl.database) == "table" then
         database = dataTbl.database
-    elseif type(dataTbl.database) == "string" and type(_G[dataTbl.database]) == "table" then
-        database = _G[dataTbl.database]
+    elseif type(dataTbl.database) == "string" then
+        if type(_G[dataTbl.database]) == "table" then
+            database = _G[dataTbl.database]
+        else
+            ReportConfigError(addOnName, dataTbl, ("database %s 不存在或不是 table, 继续使用上一级的数据库"):format(dataTbl.database))
+        end
     end
 
     local setting, initializer = metadata.buildFunction(addOnName, category, layout, dataTbl, database)
@@ -873,9 +916,15 @@ local function BuildCategory(addOnName, dataTbl, database, parentCategory)
 
         if type(database) == "table" then
             -- 提供了表类型作为数据库, 不做额外处理
-        elseif type(database) == "string" and type(_G[database]) == "table" then
-            -- 提供字符串类型, 且对应的全局变量为表类型: 将其作为数据库使用
-            database = _G[database]
+        elseif type(database) == "string" then
+            if type(_G[database]) == "table" then
+                -- 提供字符串类型, 且对应的全局变量为表类型: 将其作为数据库使用
+                database = _G[database]
+            else
+                -- 名字写错或 SavedVariables 还没加载: 以前会静默换成临时表, 配置从此存不下来
+                ReportConfigError(addOnName, dataTbl, ("数据库 %s 不存在或不是 table, 这些设置不会被保存"):format(database))
+                database = {}
+            end
         else
             -- 如果未指定数据库, 变量将储存到这个空表
             -- 实际上这个表不会被游戏储存, Reload或登出后所有储存的变量都会丢失
@@ -885,8 +934,13 @@ local function BuildCategory(addOnName, dataTbl, database, parentCategory)
         -- 如果此选项分类指定了储存数据用的数据表 将覆盖指定的数据库(此数据库也将应用至子分类以及子选项中)
         if type(dataTbl.database) == "table" then
             database = dataTbl.database
-        elseif type(dataTbl.database) == "string" and type(_G[dataTbl.database]) == "table" then
-            database = _G[dataTbl.database]
+        elseif type(dataTbl.database) == "string" then
+            if type(_G[dataTbl.database]) == "table" then
+                database = _G[dataTbl.database]
+            else
+                -- 保留继承来的数据库, 至少上一级还能用
+                ReportConfigError(addOnName, dataTbl, ("分类数据库 %s 不存在或不是 table, 继续使用上一级的数据库"):format(dataTbl.database))
+            end
         end
 
 
