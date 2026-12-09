@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010002
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010003
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -964,15 +964,29 @@ function LibBlzSettings:RegisterVerticalSettingsTable(addOnName, dataTbl, databa
 end
 
 function LibBlzSettings:OpenToCategory(addOnName, subCategoryName)
-    if subCategoryName then
-        local category = registeredCategories[addOnName.."."..subCategoryName]
-        if category then
-            Settings.OpenToCategory(category:GetID())
-        end
-    else
-        local category = registeredCategories[addOnName]
-        if category then
-            Settings.OpenToCategory(category:GetID())
-        end
+    local key = subCategoryName and (addOnName.."."..subCategoryName) or addOnName
+    local category = registeredCategories[key]
+    if not category then
+        return false
     end
+
+    -- 设置面板已经打开时(例如点击面板里的 "编辑" 按钮), 直接让面板自己切换分类.
+    -- 不走 Settings.OpenToCategory: 它转给受保护的 C_SettingsUtil.OpenSettingsPanel,
+    -- 内部会调用 ShowUIPanel; 面板本来就已经打开, 这一步既没必要, 又会从 addon 代码
+    -- 触发 ADDON_ACTION_BLOCKED("插件导致界面行为失效")
+    if SettingsPanel and SettingsPanel:IsShown() then
+        if category.SetExpanded then
+            category:SetExpanded(true)
+        end
+        SettingsPanel:SelectCategory(category)
+        return true
+    end
+
+    -- 面板没打开时才需要真正打开它; 战斗中不安全调用会被拦, 直接放弃
+    if InCombatLockdown() then
+        return false
+    end
+
+    Settings.OpenToCategory(category:GetID())
+    return true
 end
