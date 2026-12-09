@@ -126,14 +126,9 @@ end
 LibBlzSettings.RegisterControl(
     CONTROL_TYPE.EDITBOX,
     function (addOnName, category, layout, dataTbl, database)
-        local template
-        if dataTbl.template and C_XMLUtil.GetTemplateInfo(dataTbl.template) then
-            template = dataTbl.template
-        elseif C_XMLUtil.GetTemplateInfo("LibBlzSettingsEditboxControlTemplate") then
-            template = "LibBlzSettingsEditboxControlTemplate"
-        end
-
-        if not template then
+        -- 库不提供默认模板(多个插件嵌入时同名模板会冲突), 必须由调用方通过 template 指定
+        local template = dataTbl.template
+        if type(template) ~= "string" or not C_XMLUtil.GetTemplateInfo(template) then
             return
         end
 
@@ -233,8 +228,6 @@ function LibBlzSettingsCheckboxEditboxControlMixin:OnLoad()
     self.Editbox:SetScript("OnEnterPressed", EditBox_ClearFocus)    -- 回车清楚焦点
     self.Editbox:SetScript("OnEscapePressed", EditBox_ClearFocus)   -- ESC清除焦点
 
-    Mixin(self.Editbox, DefaultTooltipMixin)
-
     self.Tooltip:SetScript("OnMouseUp", function()
         if self.Checkbox:IsEnabled() then
             self.Checkbox:Click()
@@ -325,14 +318,9 @@ end
 LibBlzSettings.RegisterControl(
     CONTROL_TYPE.CHECKBOX_AND_EDITBOX,
     function (addOnName, category, layout, dataTbl, database)
-        local template
-        if dataTbl.template and C_XMLUtil.GetTemplateInfo(dataTbl.template) then
-            template = dataTbl.template
-        elseif C_XMLUtil.GetTemplateInfo("LibBlzSettingsCheckboxEditboxControlTemplate") then
-            template = "LibBlzSettingsCheckboxEditboxControlTemplate"
-        end
-
-        if not template then
+        -- 库不提供默认模板(多个插件嵌入时同名模板会冲突), 必须由调用方通过 template 指定
+        local template = dataTbl.template
+        if type(template) ~= "string" or not C_XMLUtil.GetTemplateInfo(template) then
             return
         end
 
