@@ -340,7 +340,7 @@ LibBlzSettings.RegisterControl(
 
         layout:AddInitializer(initializer)
 
-        return setting, initializer
+        return checkboxSetting, initializer
     end,
     { editbox = CONTROL_TYPE.EDITBOX },
     { inherits = CONTROL_TYPE.CHECKBOX }

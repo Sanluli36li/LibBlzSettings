@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010001
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010002
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -43,6 +43,38 @@ LibBlzSettings.CONTROL_TYPE = {
 local SETTING_TYPE = LibBlzSettings.SETTING_TYPE
 local CONTROL_TYPE = LibBlzSettings.CONTROL_TYPE
 local Utils = {}
+
+----------------------------------------
+---   配置错误报告                     ---
+----------------------------------------
+
+-- 设为 true 后, 配置有误而被跳过的设置项会输出到聊天框 (默认静默跳过, 保持旧行为)
+if LibBlzSettings.debug == nil then
+    LibBlzSettings.debug = false
+end
+
+-- 记录所有因配置错误被跳过的设置项
+-- 游戏内可以用 /dump LibBlzSettings.invalidSettings 排查 "设置项不显示" 的问题
+LibBlzSettings.invalidSettings = LibBlzSettings.invalidSettings or {}
+
+local function ReportConfigError(addOnName, dataTbl, reason)
+    local isTable = type(dataTbl) == "table"
+    local entry = {
+        addOnName = addOnName,
+        key = isTable and dataTbl.key or nil,
+        controlType = isTable and dataTbl.controlType or nil,
+        reason = reason,
+    }
+    table.insert(LibBlzSettings.invalidSettings, entry)
+
+    if LibBlzSettings.debug then
+        print(("|cffff5555LibBlzSettings|r %s 的设置项 %s (controlType=%s) 已跳过: %s"):format(
+            tostring(addOnName), tostring(entry.key), tostring(entry.controlType), tostring(reason)))
+    end
+end
+
+-- 前置声明: 定义在文件后半部分, 但下拉菜单的参数校验器需要在上面引用
+local ValidateOption
 
 local SETTING_TYPE_REQUIRE = {
     [SETTING_TYPE.ADDON_VARIABLE] = {},
@@ -123,19 +155,16 @@ local CONTROL_TYPE_METADATA = {
         setting = {},
         requireArguments = {
             options = function (data)
-                if type(data) == "table" and #data >= 1 then
-                    local vaildOption = 0
-                    for i, option in pairs(data) do
-                        if not (type(option) == "string" or (type(option) == "table")) then
-                            return false
-                        else
-                            vaildOption = vaildOption + 1
-                        end
-                    end
-                    return vaildOption > 0
-                else
-                    return false
+                if type(data) ~= "table" or #data == 0 then
+                    return false, "options 必须是非空数组"
                 end
+                for index = 1, #data do
+                    local passed, reason = ValidateOption(data[index])
+                    if not passed then
+                        return false, ("options 第 %d 项无效: %s"):format(index, reason)
+                    end
+                end
+                return true
             end
         },
         buildFunction = function (addOnName, category, layout, dataTbl, database)
@@ -169,12 +198,12 @@ local CONTROL_TYPE_METADATA = {
             execute = "function"
         },
         buildFunction = function (addOnName, category, layout, dataTbl, database)
-            local checkboxSetting = LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, Settings.VarType.Boolean)
-
+            -- 按钮是纯界面元素, 不需要注册设置项:
+            -- 模板只读取 name/buttonText/buttonClick, 注册出来的布尔值没有任何读取方
+            -- 而且旧实现要求调用方额外提供 key, 漏写时会在拼接变量名处报错
             local data = {
                 name = dataTbl.name or "",
                 tooltip = dataTbl.tooltip,
-                setting = checkboxSetting,
                 buttonText = dataTbl.buttonText,
                 buttonClick = dataTbl.execute,
             }
@@ -328,9 +357,12 @@ local CONTROL_TYPE_METADATA = {
         setting = {},
         requireArguments = {
             varType = function(data)
-                if Settings.VarType[data] then
-                    return true
-                end
+                -- Settings.VarType 是 {Boolean = "boolean", Number = "number", String = "string"}
+                -- 调用方传进来的是它的值 (例如 Settings.VarType.Boolean == "boolean"),
+                -- 所以这里必须比值, 不能当成双向表去查键名
+                return data == Settings.VarType.Boolean
+                    or data == Settings.VarType.Number
+                    or data == Settings.VarType.String
             end,
             template = "string",
         },
@@ -368,24 +400,30 @@ local CONTROL_TYPE_METADATA = {
     [CONTROL_TYPE.LIB_SHARED_MEDIA_DROPDOWN] = {
         setting = {
             require = function ()
-                if LibStub("LibSharedMedia-3.0") then
-                    return true
-                else
-                    return false
-                end
+                -- 第二个参数 silent: 未安装 LibSharedMedia 时返回 nil 而不是抛错
+                -- 否则这个错误会打断整个分类的注册, 而不是只跳过这一个控件
+                return LibStub("LibSharedMedia-3.0", true) ~= nil
             end
         },
         requireArguments = {
             mediaType = function (data)
-                for _, type in pairs(LibStub("LibSharedMedia-3.0").MediaType) do
-                    if data == type then
+                local lib = LibStub("LibSharedMedia-3.0", true)
+                if not lib then
+                    return false
+                end
+                for _, mediaType in pairs(lib.MediaType) do
+                    if data == mediaType then
                         return true
                     end
                 end
+                return false
             end
         },
         buildFunction = function (addOnName, category, layout, dataTbl, database)
-            local lib = LibStub("LibSharedMedia-3.0")
+            local lib = LibStub("LibSharedMedia-3.0", true)
+            if not lib then
+                return
+            end
 
             local setting = LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, Settings.VarType.String)
 
@@ -456,6 +494,16 @@ local registeredCategories = {}
 
 function LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, varType, name)
 
+    if type(dataTbl) ~= "table" then
+        ReportConfigError(addOnName, dataTbl, "RegisterSetting 需要设置数据表")
+        return nil
+    end
+
+    if type(dataTbl.key) ~= "string" then
+        ReportConfigError(addOnName, dataTbl, "缺少字符串类型的 key, 无法注册设置项")
+        return nil
+    end
+
     local default = dataTbl.default
     if varType ~= type(dataTbl.default) then
         if varType == Settings.VarType.Boolean then
@@ -469,10 +517,15 @@ function LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, 
 
     local setting
 
+    local variable = addOnName.."."..dataTbl.key
+
     if dataTbl.settingType == SETTING_TYPE.ADDON_VARIABLE then
-        setting = Settings.RegisterAddOnSetting(category, addOnName.."."..dataTbl.key, dataTbl.key, database, varType, dataTbl.name or name, default)
+        setting = Settings.RegisterAddOnSetting(category, variable, dataTbl.key, database, varType, dataTbl.name or name, default)
     elseif dataTbl.settingType == SETTING_TYPE.PROXY then
-        setting = Settings.RegisterProxySetting(category, addOnName.."."..dataTbl.key, varType, dataTbl.name or name, default, dataTbl.getValue, dataTbl.setValue)
+        setting = Settings.RegisterProxySetting(category, variable, varType, dataTbl.name or name, default, dataTbl.getValue, dataTbl.setValue)
+    else
+        ReportConfigError(addOnName, dataTbl, ("无效的 settingType: %s (应为 SETTING_TYPE.ADDON_VARIABLE 或 SETTING_TYPE.PROXY)"):format(tostring(dataTbl.settingType)))
+        return nil
     end
 
     -- 当值改变时调用回调函数
@@ -492,24 +545,36 @@ function Utils.CreateOptions(options, isCheckboxDropdown)
     if options then
         for i, option in ipairs(options) do
             if type(option) == "string" then
-                tinsert(entrys, {i, option})
+                table.insert(entrys, {i, option})
             elseif type(option) == "table" then
-                if #option == 0 and option.name then
+                local count = #option
+                if count == 0 then
+                    -- {name = "文本", tooltip = "提示", value = 3} 具名写法
+                    -- 复选框下拉的 value 只作为位标记, 统一用下标, 避免字符串值与位运算混用
                     if isCheckboxDropdown then
-                        tinsert(entrys, {i, option.name, option.tooltip})
+                        table.insert(entrys, {i, option.name, option.tooltip})
                     else
-                        tinsert(entrys, {option.value or i, option.name, option.tooltip})
-                        if option.value and type(option.value) ~= "number" then
+                        local value = option.value or i
+                        table.insert(entrys, {value, option.name, option.tooltip})
+                        if type(value) ~= "number" then
                             varType = Settings.VarType.String
                         end
                     end
-                elseif #option == 1 then
-                    tinsert(entrys, {i, option[1]})
-                elseif #option == 2 or (isCheckboxDropdown and #option >= 2) then
-                    tinsert(entrys, {i, option[1], option[2]})
-                elseif #option == 3 then
-                    tinsert(entrys, {option[1], option[2], option[3]})
-                    if type(option[1]) ~= "number" then
+                elseif count == 1 then
+                    -- {"文本"} / 值 = 下标
+                    table.insert(entrys, {i, option[1]})
+                elseif count == 2 then
+                    -- {"文本", "提示"} / 值 = 下标
+                    table.insert(entrys, {i, option[1], option[2]})
+                elseif count == 3 then
+                    -- {值, "文本", "提示"}
+                    -- 旧实现在复选框下拉里会被上一分支抢先匹配, 导致三元素写法失效
+                    local value = option[1]
+                    if isCheckboxDropdown and type(value) ~= "number" then
+                        value = i
+                    end
+                    table.insert(entrys, {value, option[2], option[3]})
+                    if not isCheckboxDropdown and type(value) ~= "number" then
                         varType = Settings.VarType.String
                     end
                 end
@@ -538,51 +603,133 @@ function Utils.CreateOptions(options, isCheckboxDropdown)
     return GetOptions, varType
 end
 
-function Utils.CheckControl(dataTbl, controlType)
-    controlType = controlType or dataTbl.controlType
+-- 校验单个下拉选项的形态
+-- 支持: "文本" / {"文本"} / {"文本", "提示"} / {值, "文本", "提示"} / {name = "文本", value = 值, tooltip = "提示"}
+function ValidateOption(option)
+    if type(option) == "string" then
+        return true
+    end
 
-    if CONTROL_TYPE_METADATA[controlType] then
-        if CONTROL_TYPE_METADATA[controlType].setting then
-            -- 检查设置键名
-            if type(dataTbl.key) ~= "string" then
-                return false
+    if type(option) ~= "table" then
+        return false, "选项必须是字符串或 table"
+    end
+
+    local count = #option
+    if count == 0 then
+        if type(option.name) ~= "string" then
+            return false, "具名选项缺少字符串类型的 name"
+        end
+        if option.tooltip ~= nil and type(option.tooltip) ~= "string" then
+            return false, "具名选项的 tooltip 必须是字符串"
+        end
+        return true
+    elseif count == 1 then
+        if type(option[1]) ~= "string" then
+            return false, "单元素选项的文本必须是字符串"
+        end
+        return true
+    elseif count == 2 then
+        if type(option[1]) ~= "string" then
+            return false, "两元素选项的第一个值必须是字符串文本"
+        end
+        if option[2] ~= nil and type(option[2]) ~= "string" then
+            return false, "两元素选项的工具提示必须是字符串"
+        end
+        return true
+    elseif count == 3 then
+        if type(option[2]) ~= "string" then
+            return false, "三元素选项的第二个值必须是字符串文本"
+        end
+        if option[3] ~= nil and type(option[3]) ~= "string" then
+            return false, "三元素选项的工具提示必须是字符串"
+        end
+        return true
+    end
+
+    return false, ("选项最多只支持 3 个元素 (当前 %d 个)"):format(count)
+end
+
+-- 返回 (是否通过, 失败原因, 是否应当静默跳过)
+-- 第三个返回值用于区分 "配置写错了" 和 "运行条件不满足(例如没装 LibSharedMedia)"
+function Utils.CheckControl(dataTbl, controlType)
+    if type(dataTbl) ~= "table" then
+        return false, "配置项必须是 table"
+    end
+
+    controlType = controlType or dataTbl.controlType
+    local metadata = CONTROL_TYPE_METADATA[controlType]
+    if not metadata then
+        return false, ("未知的 controlType: %s"):format(tostring(controlType))
+    end
+
+    if metadata.setting then
+        -- 检查设置键名
+        if type(dataTbl.key) ~= "string" then
+            return false, "缺少字符串类型的 key"
+        end
+
+        -- 检查运行条件, 不满足时静默跳过
+        if type(metadata.setting.require) == "function" and not metadata.setting.require() then
+            return false, nil, true
+        end
+
+        -- 检查继承类型
+        if metadata.setting.inherits then
+            local inherited, reason, inheritedSkipped = Utils.CheckControl(dataTbl, metadata.setting.inherits)
+            if inheritedSkipped then
+                return false, nil, true
             end
-            -- 检查要求
-            if type(CONTROL_TYPE_METADATA[controlType].setting.require) == "function" and not CONTROL_TYPE_METADATA[controlType].setting.require() then
-                return false
-            end
-            -- 检查继承类型
-            if CONTROL_TYPE_METADATA[controlType].setting.inherits and not Utils.CheckControl(dataTbl, CONTROL_TYPE_METADATA[controlType].setting.inherits) then
-                return false
-            end
-            -- 检查选项类型
-            if type(SETTING_TYPE_REQUIRE[dataTbl.settingType]) == "table" then
-                for k, varType in pairs(SETTING_TYPE_REQUIRE[dataTbl.settingType]) do
-                    if not (dataTbl[k] and (
-                        (type(varType) == "string" and type(dataTbl[k]) == varType) or
-                        (type(varType) == "function" and varType(dataTbl[k]))
-                    )) then
-                        return false
-                    end
-                end
-            else
-                return false
+            if not inherited then
+                return false, reason
             end
         end
-        -- 检查必要参数完整性
-        if CONTROL_TYPE_METADATA[controlType].requireArguments then
-            for k, varType in pairs(CONTROL_TYPE_METADATA[controlType].requireArguments) do
-                -- 检查必要参数是否完整
-                if not (dataTbl[k] and (
-                    (CONTROL_TYPE_METADATA[varType] and Utils.CheckControl(dataTbl[k], varType)) or -- 子选项
-                    (type(varType) == "string" and type(dataTbl[k]) == varType) or                  -- 对应类型
-                    (type(varType) == "function" and varType(dataTbl[k]))                           -- 检查函数
-                )) then
-                    return false
-                end
+
+        -- 检查设置项类型
+        local settingRequire = SETTING_TYPE_REQUIRE[dataTbl.settingType]
+        if type(settingRequire) ~= "table" then
+            return false, ("无效的 settingType: %s (应为 SETTING_TYPE.ADDON_VARIABLE 或 SETTING_TYPE.PROXY)"):format(tostring(dataTbl.settingType))
+        end
+
+        for argumentName, expected in pairs(settingRequire) do
+            local value = dataTbl[argumentName]
+            local ok = value ~= nil
+                and ((type(expected) == "string" and type(value) == expected)
+                    or (type(expected) == "function" and expected(value) == true))
+            if not ok then
+                return false, ("参数 %s 缺失或类型不正确"):format(argumentName)
             end
         end
     end
+
+    -- 检查必要参数完整性
+    for argumentName, expected in pairs(metadata.requireArguments or {}) do
+        local value = dataTbl[argumentName]
+        local ok, reason
+
+        if value == nil then
+            ok, reason = false, ("缺少必要参数 %s"):format(argumentName)
+        elseif CONTROL_TYPE_METADATA[expected] then
+            -- 子控件, 递归校验
+            -- 子控件因为运行条件不满足被跳过时, 父控件依然有效, 只是这个子控件不会创建
+            local subPassed, subReason, subSkipped = Utils.CheckControl(value, expected)
+            ok = subPassed or subSkipped == true
+            reason = subReason
+        elseif type(expected) == "string" then
+            ok = type(value) == expected
+            reason = ("参数 %s 应为 %s"):format(argumentName, expected)
+        elseif type(expected) == "function" then
+            local passed, failureReason = expected(value)
+            ok = passed == true
+            reason = failureReason or ("参数 %s 未通过校验"):format(argumentName)
+        else
+            ok, reason = false, ("参数 %s 的校验规则无效"):format(argumentName)
+        end
+
+        if not ok then
+            return false, reason
+        end
+    end
+
     return true
 end
 
@@ -598,75 +745,108 @@ end
 end
 
 local function SetupControl(addOnName, category, layout, dataTbl, database)
-    if CONTROL_TYPE_METADATA[dataTbl.controlType] and Utils.CheckControl(dataTbl) then
-        if type(dataTbl.require) == "function" and not dataTbl.require() then
-            return
+    if type(dataTbl) ~= "table" then
+        ReportConfigError(addOnName, dataTbl, "配置项必须是 table")
+        return
+    end
+
+    local metadata = CONTROL_TYPE_METADATA[dataTbl.controlType]
+    if not metadata then
+        ReportConfigError(addOnName, dataTbl, ("未知的 controlType: %s"):format(tostring(dataTbl.controlType)))
+        return
+    end
+
+    local valid, reason, skipped = Utils.CheckControl(dataTbl)
+    if not valid then
+        if not skipped then
+            ReportConfigError(addOnName, dataTbl, reason)
         end
-        if type(CONTROL_TYPE_METADATA[dataTbl.controlType].buildFunction) == "function" then
-            -- 指定额外的表 (而不是分类使用的表) 来储存数据
-            if type(dataTbl.database) == "table" then
-                database = dataTbl.database
-            elseif type(dataTbl.database) == "string" and type(_G[dataTbl.database]) == "table" then
-                database = _G[dataTbl.database]
-            end
+        return
+    end
 
-            local setting, initializer = CONTROL_TYPE_METADATA[dataTbl.controlType].buildFunction(addOnName, category, layout, dataTbl, database)
+    if dataTbl.require ~= nil and type(dataTbl.require) ~= "function" then
+        -- 保持旧行为(当作没有条件继续注册), 但要提示写错了
+        ReportConfigError(addOnName, dataTbl, "require 必须是函数")
+    end
 
-            if not initializer then
-                return
-            end
+    if type(dataTbl.require) == "function" and not dataTbl.require() then
+        return
+    end
 
-            initializer.LibBlzSettingsData = dataTbl
+    if type(metadata.buildFunction) ~= "function" then
+        ReportConfigError(addOnName, dataTbl, "该 controlType 没有 buildFunction (是否忘记加载 ExtraControls.lua?)")
+        return
+    end
 
-            if dataTbl.newFeature then
-                function initializer:IsNewTagShown()
-                    return true
-                end
-            end
+    -- 指定额外的表 (而不是分类使用的表) 来储存数据
+    if type(dataTbl.database) == "table" then
+        database = dataTbl.database
+    elseif type(dataTbl.database) == "string" and type(_G[dataTbl.database]) == "table" then
+        database = _G[dataTbl.database]
+    end
 
-            if dataTbl.isVisible then
-                initializer.ShouldShow = dataTbl.isVisible
-            end
+    local setting, initializer = metadata.buildFunction(addOnName, category, layout, dataTbl, database)
 
-            if dataTbl.canSearch == false then
-                -- 忽略搜索
-                initializer:SetSearchIgnoredInLayout(layout)
-            end
+    if not initializer then
+        ReportConfigError(addOnName, dataTbl, "buildFunction 没有返回 initializer")
+        return
+    end
 
-            if CONTROL_TYPE_METADATA[dataTbl.controlType].setting then
-                -- 添加可更改标记
-                if type(dataTbl.isModifiable) == "function" then
-                    initializer:AddModifyPredicate(dataTbl.isModifiable)
-                end
+    initializer.LibBlzSettingsData = dataTbl
 
-                -- 构建子配置项
-                if dataTbl.subSettings then
-                    local isModifiable
-                    if type(dataTbl.subSettingsModifiable) == "function" then
-                        isModifiable = dataTbl.subSettingsModifiable
-                    elseif setting then
-                        isModifiable = function()
-                            return setting:GetValue()
-                        end
-                    end
-
-                    for _, subDataTbl in ipairs(dataTbl.subSettings) do
-                        local _, subInitializer = SetupControl(addOnName, category, layout, subDataTbl, database)
-                        if subInitializer and isModifiable then
-                            subInitializer:SetParentInitializer(initializer, isModifiable)
-                        end
-                    end
-                end
-            end
-
-            return setting, initializer
+    if dataTbl.newFeature then
+        function initializer:IsNewTagShown()
+            return true
         end
     end
+
+    if dataTbl.isVisible then
+        initializer.ShouldShow = dataTbl.isVisible
+    end
+
+    if dataTbl.canSearch == false then
+        -- 忽略搜索
+        initializer:SetSearchIgnoredInLayout(layout)
+    end
+
+    if metadata.setting then
+        -- 添加可更改标记
+        if type(dataTbl.isModifiable) == "function" then
+            initializer:AddModifyPredicate(dataTbl.isModifiable)
+        end
+
+        -- 构建子配置项
+        if dataTbl.subSettings then
+            local isModifiable
+            if type(dataTbl.subSettingsModifiable) == "function" then
+                isModifiable = dataTbl.subSettingsModifiable
+            elseif setting then
+                isModifiable = function()
+                    return setting:GetValue()
+                end
+            end
+
+            for _, subDataTbl in ipairs(dataTbl.subSettings) do
+                local _, subInitializer = SetupControl(addOnName, category, layout, subDataTbl, database)
+                if subInitializer and isModifiable then
+                    subInitializer:SetParentInitializer(initializer, isModifiable)
+                end
+            end
+        end
+    end
+
+    return setting, initializer
 end
 
 local function BuildCategory(addOnName, dataTbl, database, parentCategory)
     local category, layout
     if parentCategory then
+        -- 子分类的注册表键名和暴雪 API 都要求 name, 漏写时不再直接拼接 nil 崩溃
+        if type(dataTbl.name) ~= "string" then
+            ReportConfigError(addOnName, dataTbl, "子分类缺少字符串类型的 name")
+            return
+        end
+
         if dataTbl.frame then
             -- 传统布局(使用框体)
             category, layout = Settings.RegisterCanvasLayoutSubcategory(parentCategory, dataTbl.frame, dataTbl.name)
@@ -747,7 +927,8 @@ function LibBlzSettings.ModifiedClickOptions(mustChooseKey, altTooltip, ctrlTool
         {value = "ALT", name = ALT_KEY, tooltip = altTooltip},
         {value = "CTRL", name = CTRL_KEY, tooltip = ctrlTooltip},
         {value = "SHIFT", name = SHIFT_KEY, tooltip = shiftTooltip},
-        (mustChooseKey and {value = "NONE", name = NONE_KEY, tooltip = noneTooltip}) or nil
+        -- mustChooseKey 为 false 时才可以不绑定按键, 因此 NONE 选项也应该在这时出现
+        (not mustChooseKey) and {value = "NONE", name = NONE_KEY, tooltip = noneTooltip} or nil
     }
 end
 
