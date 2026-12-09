@@ -936,7 +936,13 @@ local function SetupControl(addOnName, category, layout, dataTbl, database)
     end
 
     if dataTbl.isVisible then
-        initializer.ShouldShow = dataTbl.isVisible
+        -- AddShownPredicate 是官方扩展点: 谓词会被 AND 起来, 而不是像覆盖 ShouldShow 那样
+        -- 把框架/其他库已注册的谓词全丢掉. 老客户端没有这个方法时退回覆盖.
+        if initializer.AddShownPredicate then
+            initializer:AddShownPredicate(dataTbl.isVisible)
+        else
+            initializer.ShouldShow = dataTbl.isVisible
+        end
     end
 
     if dataTbl.canSearch == false then
