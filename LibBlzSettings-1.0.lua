@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010007
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010008
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -978,14 +978,19 @@ local function SetupControl(addOnName, category, layout, dataTbl, database)
     return setting, initializer
 end
 
-local function BuildCategory(addOnName, dataTbl, database, parentCategory)
+local function BuildCategory(addOnName, dataTbl, database, parentCategory, parentKey)
     local category, layout
+    local categoryKey
+
     if parentCategory then
         -- 子分类的注册表键名和暴雪 API 都要求 name, 漏写时不再直接拼接 nil 崩溃
         if type(dataTbl.name) ~= "string" then
             ReportConfigError(addOnName, dataTbl, "子分类缺少字符串类型的 name")
             return
         end
+
+        -- 注册表键按完整路径拼, 支持任意层级嵌套
+        categoryKey = parentKey and (parentKey.."."..dataTbl.name) or (addOnName.."."..dataTbl.name)
 
         if dataTbl.frame then
             -- 传统布局(使用框体)
@@ -994,8 +999,9 @@ local function BuildCategory(addOnName, dataTbl, database, parentCategory)
             -- 纵向布局
             category, layout = Settings.RegisterVerticalLayoutSubcategory(parentCategory, dataTbl.name)
         end
-        registeredCategories[addOnName.."."..dataTbl.name] = category
     else
+        categoryKey = addOnName
+
         if dataTbl.frame then
             -- 传统布局(使用框体)
             category, layout = Settings.RegisterCanvasLayoutCategory(dataTbl.frame, dataTbl.name or addOnName)
@@ -1003,8 +1009,9 @@ local function BuildCategory(addOnName, dataTbl, database, parentCategory)
             -- 纵向布局
             category, layout = Settings.RegisterVerticalLayoutCategory(dataTbl.name or addOnName)
         end
-        registeredCategories[addOnName] = category
     end
+
+    registeredCategories[categoryKey] = category
 
     
 
@@ -1048,10 +1055,12 @@ local function BuildCategory(addOnName, dataTbl, database, parentCategory)
             end
         end
 
-        -- 注册子选项菜单
-        if not parentCategory and type(dataTbl.subCategorys) == "table" then
+        -- 注册子选项菜单(支持任意层级嵌套)
+        -- 注意: 暴雪的设置搜索只覆盖到第二层, 更深的分类里的设置搜不到, 但侧边栏/跳转都正常
+        -- 只有纵向布局才能继续嵌套, 框体(canvas)分类视为叶子页面
+        if type(dataTbl.subCategorys) == "table" then
             for _, subDataTbl in ipairs(dataTbl.subCategorys) do
-                BuildCategory(addOnName, subDataTbl, database, category)
+                BuildCategory(addOnName, subDataTbl, database, category, categoryKey)
             end
         end
     end
@@ -1114,6 +1123,12 @@ function LibBlzSettings:RegisterVerticalSettingsTable(addOnName, dataTbl, databa
     end
 end
 
+--[[
+    打开某个已注册的分类/子分类.
+    - addOnName        string  注册时使用的插件名
+    - subCategoryName  string  可选; 子分类名字. 多级嵌套时用 "." 连接, 例如 "物品覆盖.高级"
+                               (分类名本身含 "." 时会和路径写法混淆, 注册表按拼接后的字符串匹配)
+]]
 function LibBlzSettings:OpenToCategory(addOnName, subCategoryName)
     local key = subCategoryName and (addOnName.."."..subCategoryName) or addOnName
     local category = registeredCategories[key]
