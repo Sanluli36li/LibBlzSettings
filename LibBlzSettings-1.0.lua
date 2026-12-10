@@ -235,6 +235,12 @@ local CONTROL_TYPE_METADATA = {
             if dataTbl.settingType == SETTING_TYPE.PROXY then
                 rawGet, rawSet = dataTbl.getValue, dataTbl.setValue
             else
+                -- 代理设置项不会把默认值写进数据库: 全新配置下 database[key] 一直是 nil,
+                -- 色块会显示成白色, 读取方拿到的也是 nil. 注册时先落一份默认值进去.
+                if database and database[key] == nil then
+                    database[key] = SwatchColorToHex(HexToSwatchColor(dataTbl.default))
+                end
+
                 rawGet = function ()
                     return database and database[key]
                 end
