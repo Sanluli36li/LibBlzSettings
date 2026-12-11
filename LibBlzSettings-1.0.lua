@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010702
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010703
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -42,6 +42,381 @@ LibBlzSettings.CONTROL_TYPE = {
 local SETTING_TYPE = LibBlzSettings.SETTING_TYPE
 local CONTROL_TYPE = LibBlzSettings.CONTROL_TYPE
 local Utils = {}
+
+-- 行内字体只在正式服与无限可用. 怀旧/泰坦保留默认下拉行, 避免覆写行方法.
+-- 这里只判断项目 ID, 不判断客户端版本号; WOW_PROJECT_CAMELOT 在非无限客户端可能是 nil.
+local IS_MAINLINE_OR_FOREVER =
+    WOW_PROJECT_ID == WOW_PROJECT_MAINLINE
+    or (WOW_PROJECT_CAMELOT ~= nil and WOW_PROJECT_ID == WOW_PROJECT_CAMELOT)
+
+----------------------------------------
+---   LibSharedMedia 预览面板          ---
+----------------------------------------
+
+local PREVIEW_TEXT = PREVIEW or "Preview"
+local PREVIEW_VERSION = 5
+local PREVIEW_WIDTH, PREVIEW_HEIGHT = 180, 150
+local PREVIEW_BG_SIZE = 128
+local PREVIEW_BORDER_WIDTH, PREVIEW_BORDER_HEIGHT = 140, 100
+local PREVIEW_STATUSBAR_WIDTH, PREVIEW_STATUSBAR_HEIGHT = 148, 24
+local PREVIEW_STATUSBAR_VALUE = 0.7
+local PREVIEW_FONT_SIZE = 40
+
+-- 单例预览面板. 它不在 Settings 的控件池里, 只跟着当前打开的下拉显示/隐藏,
+-- 所以不存在被设置列表回收后串味的问题.
+local Preview = LibBlzSettings.SharedMediaPreview
+if type(Preview) ~= "table" or type(Preview.ShowOption) ~= "function" then
+    -- 库升级时旧的 SharedMediaPreview 可能是一个裸 Frame, 先把它藏起来.
+    if type(Preview) == "table" and type(Preview.Hide) == "function" then
+        pcall(Preview.Hide, Preview)
+    end
+    Preview = {}
+    LibBlzSettings.SharedMediaPreview = Preview
+end
+
+-- 库升级但未 /reload 时, 旧版本可能已经建好了预览框; 让新代码重新建一个,
+-- 否则新的按钮文案/鼠标行为/延迟隐藏不会生效.
+if type(Preview) == "table" and Preview.version ~= PREVIEW_VERSION then
+    if Preview.frame then
+        pcall(Preview.frame.Hide, Preview.frame)
+    end
+    Preview.frame = nil
+    Preview.title = nil
+    Preview.placeholder = nil
+    Preview.font = nil
+    Preview.background = nil
+    Preview.backgroundBorder = nil
+    Preview.border = nil
+    Preview.statusBar = nil
+    Preview.statusBarBorder = nil
+    Preview.soundHandle = nil
+    Preview.version = PREVIEW_VERSION
+end
+
+function Preview:Ensure()
+    if self.frame then
+        return self.frame
+    end
+
+    local parent = SettingsPanel
+    if not parent then
+        return nil
+    end
+
+    local frame = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    frame:SetSize(PREVIEW_WIDTH, PREVIEW_HEIGHT)
+    frame:SetPoint("LEFT", parent, "RIGHT", 12, 0)
+    frame:SetFrameStrata("TOOLTIP")
+    frame:SetClampedToScreen(true)
+    frame:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true,
+        tileSize = 8,
+        edgeSize = 12,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    frame:SetBackdropColor(0.05, 0.05, 0.05, 0.92)
+    frame:SetBackdropBorderColor(0.45, 0.45, 0.45, 1)
+    frame:Hide()
+    self.frame = frame
+
+    local title = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    title:SetPoint("TOP", frame, "TOP", 0, -6)
+    title:SetText(PREVIEW_TEXT)
+    self.title = title
+
+    local placeholder = frame:CreateFontString(nil, "ARTWORK", "GameFontDisable")
+    placeholder:SetPoint("CENTER", frame, "CENTER", 0, -4)
+    placeholder:SetText("—")
+    placeholder:Hide()
+    self.placeholder = placeholder
+
+    local font = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    font:SetPoint("CENTER", frame, "CENTER", 0, -4)
+    font:SetWidth(PREVIEW_WIDTH - 20)
+    font:SetHeight(84)
+    font:SetJustifyH("CENTER")
+    font:SetJustifyV("MIDDLE")
+    font:SetWordWrap(true)
+    font:Hide()
+    self.font = font
+
+    local background = frame:CreateTexture(nil, "ARTWORK")
+    background:SetSize(PREVIEW_BG_SIZE, PREVIEW_BG_SIZE)
+    background:SetPoint("CENTER", frame, "CENTER", 0, -4)
+    background:Hide()
+    self.background = background
+
+    local backgroundBorder = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    backgroundBorder:SetSize(PREVIEW_BG_SIZE + 2, PREVIEW_BG_SIZE + 2)
+    backgroundBorder:SetPoint("CENTER", background, "CENTER")
+    backgroundBorder:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8",
+        edgeSize = 1,
+    })
+    backgroundBorder:SetBackdropColor(0, 0, 0, 0)
+    backgroundBorder:SetBackdropBorderColor(1, 1, 1, 0.25)
+    backgroundBorder:Hide()
+    self.backgroundBorder = backgroundBorder
+
+    local border = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    border:SetSize(PREVIEW_BORDER_WIDTH, PREVIEW_BORDER_HEIGHT)
+    border:SetPoint("CENTER", frame, "CENTER", 0, -4)
+    border:Hide()
+    self.border = border
+
+    local statusBar = CreateFrame("StatusBar", nil, frame, "BackdropTemplate")
+    statusBar:SetSize(PREVIEW_STATUSBAR_WIDTH, PREVIEW_STATUSBAR_HEIGHT)
+    statusBar:SetPoint("CENTER", frame, "CENTER", 0, -4)
+    statusBar:SetMinMaxValues(0, 1)
+    statusBar:SetValue(PREVIEW_STATUSBAR_VALUE)
+    statusBar:SetStatusBarColor(1, 1, 1, 1)
+    statusBar:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+    })
+    statusBar:SetBackdropColor(0.08, 0.08, 0.08, 1)
+    statusBar:Hide()
+    self.statusBar = statusBar
+
+    local statusBarBorder = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    statusBarBorder:SetSize(PREVIEW_STATUSBAR_WIDTH + 2, PREVIEW_STATUSBAR_HEIGHT + 2)
+    statusBarBorder:SetPoint("CENTER", statusBar, "CENTER")
+    statusBarBorder:SetFrameLevel(statusBar:GetFrameLevel() + 1)
+    statusBarBorder:SetBackdrop({
+        edgeFile = "Interface\\Buttons\\WHITE8X8",
+        edgeSize = 1,
+    })
+    statusBarBorder:SetBackdropBorderColor(1, 1, 1, 0.4)
+    statusBarBorder:Hide()
+    self.statusBarBorder = statusBarBorder
+
+    return frame
+end
+
+function Preview:StopSound()
+    if self.soundHandle and StopSound then
+        pcall(StopSound, self.soundHandle)
+        self.soundHandle = nil
+    end
+end
+
+function Preview:PlaySound(value)
+    if type(value) ~= "string" or value == "" then
+        return
+    end
+
+    -- OnMouseDown 和 OnClick 都会触发播放; 同一个值在很短时间内只播一次.
+    local now = GetTime and GetTime() or 0
+    if self.lastSoundValue == value and now - (self.lastSoundTime or 0) < 0.2 then
+        return
+    end
+    self.lastSoundValue = value
+    self.lastSoundTime = now
+
+    self:StopSound()
+
+    local ok, willPlay, handle = pcall(PlaySoundFile, value, "Master")
+    if ok and willPlay then
+        self.soundHandle = handle
+    end
+end
+
+function Preview:Hide()
+    if self.frame then
+        self.frame:Hide()
+    end
+end
+
+function Preview:ShowOption(mediaType, label, value)
+    local frame = self:Ensure()
+    if not frame then
+        return
+    end
+
+    -- 每次显示前清空所有类型, 避免上一个素材的内容留在面板上.
+    self.font:Hide()
+    self.background:Hide()
+    self.backgroundBorder:Hide()
+    self.border:Hide()
+    self.border:SetBackdrop(nil)
+    self.statusBar:Hide()
+    self.statusBarBorder:Hide()
+    self.placeholder:Hide()
+    if mediaType ~= "sound" then
+        self:StopSound()
+    end
+
+    if mediaType == "font" then
+        self.font:SetText(PREVIEW_TEXT)
+        if type(value) == "string" and value ~= "" then
+            local ok, applied = pcall(self.font.SetFont, self.font, value, PREVIEW_FONT_SIZE, "OUTLINE")
+            if not ok or applied == false then
+                self.font:SetFontObject(GameFontNormalLarge)
+            end
+        else
+            self.font:SetFontObject(GameFontNormalLarge)
+        end
+        self.font:Show()
+    elseif mediaType == "background" then
+        local shown = false
+        if type(value) == "string" and value ~= "" then
+            local ok, applied = pcall(self.background.SetTexture, self.background, value)
+            if ok and applied ~= false then
+                self.background:Show()
+                self.backgroundBorder:Show()
+                shown = true
+            end
+        end
+        if not shown then
+            self.placeholder:Show()
+        end
+    elseif mediaType == "border" then
+        local shown = false
+        if type(value) == "string" and value ~= "" then
+            local ok = pcall(self.border.SetBackdrop, self.border, {
+                bgFile = "Interface\\Buttons\\WHITE8X8",
+                edgeFile = value,
+                edgeSize = 16,
+                insets = { left = 4, right = 4, top = 4, bottom = 4 },
+            })
+            if ok then
+                self.border:SetBackdropColor(0.08, 0.08, 0.08, 1)
+                self.border:SetBackdropBorderColor(1, 1, 1, 1)
+                self.border:Show()
+                shown = true
+            end
+        end
+        if not shown then
+            self.placeholder:Show()
+        end
+    elseif mediaType == "statusbar" then
+        local shown = false
+        if type(value) == "string" and value ~= "" then
+            local ok, applied = pcall(self.statusBar.SetStatusBarTexture, self.statusBar, value)
+            local texture = self.statusBar:GetStatusBarTexture()
+            if ok and applied ~= false and texture and texture:GetTexture() then
+                self.statusBar:SetValue(PREVIEW_STATUSBAR_VALUE)
+                self.statusBar:Show()
+                self.statusBarBorder:Show()
+                shown = true
+            end
+        end
+        if not shown then
+            self.placeholder:Show()
+        end
+    elseif mediaType == "sound" then
+        -- 声音不做面板预览; 在选中声音时播放一次.
+        frame:Hide()
+        return
+    else
+        -- 其他 LSM 类型不做预览, 保持原来的空面板不出现.
+        frame:Hide()
+        return
+    end
+
+    frame:Show()
+end
+
+function Preview:ShowSelected(mediaType, setting, lib)
+    local value = setting and setting:GetValue() or nil
+    local label = value
+
+    if lib and type(value) == "string" and value ~= "" then
+        for _, name in ipairs(lib:List(mediaType)) do
+            if lib:Fetch(mediaType, name) == value then
+                label = name
+                break
+            end
+        end
+    end
+
+    self:ShowOption(mediaType, label, value)
+end
+
+----------------------------------------
+---   行内字体 (仅正式服/无限)         ---
+----------------------------------------
+
+local INLINE_FONT_SIZE = 14
+
+-- Blizzard_Menu 的 compositor 会禁用 FontString:SetFont, 但允许 SetFontObject.
+-- 因此这里把字体路径先应用到一个独立的 Font 对象上, 再让菜单行引用它.
+local inlineFontObjects = {}
+
+local function GetInlineFontObject(path)
+    local font = inlineFontObjects[path]
+    if font then
+        return font
+    end
+    if type(CreateFont) ~= "function" then
+        return nil
+    end
+
+    local serial = (LibBlzSettings.inlineFontSerial or 0) + 1
+    LibBlzSettings.inlineFontSerial = serial
+    local ok, created = pcall(CreateFont, "LibBlzSettingsInlineFont" .. serial)
+    if not ok or not created then
+        return nil
+    end
+
+    local appliedOk, applied = pcall(created.SetFont, created, path, INLINE_FONT_SIZE, "")
+    if not appliedOk or applied == false then
+        return nil
+    end
+
+    inlineFontObjects[path] = created
+    return created
+end
+
+local function ApplyInlineFont(button, description)
+    local data = description and description:GetData()
+    local path = data and data.libMediaPath
+    local text = button and button.Text
+    if type(path) ~= "string" or path == "" or not text then
+        return
+    end
+
+    local fontObject = GetInlineFontObject(path)
+    if not fontObject then
+        text:SetFontObject(GameFontNormal)
+        return
+    end
+
+    local label = data.label
+    if label then
+        text:SetText(label)
+    end
+
+    local ok = pcall(text.SetFontObject, text, fontObject)
+    if not ok then
+        text:SetFontObject(GameFontNormal)
+        return
+    end
+
+    if label and text.SetTextToFit then
+        text:SetTextToFit(label)
+    end
+
+    -- 行本身的宽度已经由暴雪的 CreateDropdownButton 初始化器设好,
+    -- 这里不要再加一次 padding, 否则行宽会一路变宽.
+    if button.Layout then
+        button:Layout()
+    end
+end
+
+local function ResetInlineFont(button)
+    local text = button and button.Text
+    if not text then
+        return
+    end
+
+    text:SetFontObject(GameFontNormal)
+    if text.SetTextScale then
+        text:SetTextScale(1)
+    end
+end
 
 ----------------------------------------
 ---   配置错误报告                     ---
@@ -529,11 +904,32 @@ local CONTROL_TYPE_METADATA = {
 
             local setting = LibBlzSettings.RegisterSetting(addOnName, category, dataTbl, database, Settings.VarType.String)
 
-            local function OnOptionEnter(data)
-                if dataTbl.mediaType == lib.MediaType.FONT and LibBlzSettings.SharedMediaPreview.Font then
-                    LibBlzSettings.SharedMediaPreview.Font:SetFont(data.value, 40, "OUTLINE")
-                    LibBlzSettings.SharedMediaPreview.Font:SetText(PREVIEW or "Preview")
+            -- 声音默认下拉菜单不会调用本文件里的 SetSelected, 所以播放挂在
+            -- setting 的值变化回调上; 用 OnOptionEnter 标记"这次是用户在选声音",
+            -- 避免设置页加载/程序化赋值时误播.
+            if dataTbl.mediaType == lib.MediaType.SOUND then
+                local userOnValueChanged = dataTbl.onValueChanged
+                setting:SetValueChangedCallback(function (_, value)
+                    if Preview.soundArmed then
+                        Preview.soundArmed = false
+                        if type(value) == "string" and value ~= "" then
+                            Preview:PlaySound(value)
+                        else
+                            Preview:StopSound()
+                        end
+                    end
+                    if userOnValueChanged then
+                        userOnValueChanged(value)
+                    end
+                end)
+            end
+
+            local function OnOptionEnter(optionData)
+                if not optionData then
+                    return
                 end
+                Preview.soundArmed = dataTbl.mediaType == lib.MediaType.SOUND
+                Preview:ShowOption(dataTbl.mediaType, optionData.label, optionData.value)
             end
 
             local function GetOptions()
@@ -541,51 +937,62 @@ local CONTROL_TYPE_METADATA = {
 
                 for _, name in ipairs(lib:List(dataTbl.mediaType)) do
                     local source = lib:Fetch(dataTbl.mediaType, name)
-                    container:Add(source, name)
+                    local optionData = container:Add(source, name)
+                    if optionData then
+                        optionData.libMediaType = dataTbl.mediaType
+                        optionData.libMediaPath = source
+                        optionData.onEnter = OnOptionEnter
+                    end
                 end
 
-                local data = container:GetData()
-				for index, optionData in ipairs(data) do
-					optionData.onEnter = OnOptionEnter
-				end
+                return container:GetData()
+            end
 
-                return data
+            local function IsSelected(optionData)
+                return setting:GetValue() == optionData.value
+            end
+
+            local function SetSelected(optionData)
+                setting:SetValue(optionData.value)
+            end
+
+            -- 正式服/无限: 字体下拉需要自定义菜单来做行内字体.
+            local function GenerateFontMenu(dropdown, rootDescription)
+                rootDescription:SetGridMode(MenuConstants.VerticalGridDirection)
+
+                for _, optionData in ipairs(GetOptions()) do
+                    local description = Settings.CreateDropdownButton(rootDescription, optionData, IsSelected, SetSelected)
+                    description:AddInitializer(ApplyInlineFont)
+                    description:AddResetter(ResetInlineFont)
+                end
             end
 
             local function OnShow()
-                if not LibBlzSettings.SharedMediaPreview then
-                    LibBlzSettings.SharedMediaPreview = CreateFrame("Frame", nil, SettingsPanel)
-                    LibBlzSettings.SharedMediaPreview:SetPoint("CENTER", SettingsPanel, "RIGHT")
-                    LibBlzSettings.SharedMediaPreview:SetFrameStrata("TOOLTIP")
-                end
-
-                if dataTbl.mediaType == lib.MediaType.FONT then
-                    if not LibBlzSettings.SharedMediaPreview.Font then
-                        LibBlzSettings.SharedMediaPreview.Font = LibBlzSettings.SharedMediaPreview:CreateFontString()
-                        LibBlzSettings.SharedMediaPreview.Font:SetParent(LibBlzSettings.SharedMediaPreview)
-                        LibBlzSettings.SharedMediaPreview.Font:SetPoint("CENTER", SettingsPanel, "RIGHT")
-                    end
-
-                    LibBlzSettings.SharedMediaPreview.Font:SetFont(setting:GetValue(), 40, "OUTLINE")
-                    LibBlzSettings.SharedMediaPreview.Font:SetText(PREVIEW or "Preview")
-                    LibBlzSettings.SharedMediaPreview.Font:Show()
-                end
-
-                LibBlzSettings.SharedMediaPreview:Show()
+                Preview:ShowSelected(dataTbl.mediaType, setting, lib)
             end
 
             local function OnHide()
-                if LibBlzSettings.SharedMediaPreview.Font then
-                    LibBlzSettings.SharedMediaPreview.Font:Hide()
-                end
-
-                LibBlzSettings.SharedMediaPreview:Hide()
+                Preview.soundArmed = false
+                Preview:Hide()
             end
 
-            local initializer = Settings.CreateDropdown(category, setting, GetOptions, dataTbl.tooltip)
+            local initializer = Settings.CreateDropdownInitializer(setting, GetOptions, dataTbl.tooltip)
 
             initializer.OnShow = OnShow
             initializer.OnHide = OnHide
+
+            -- 字体继续用自定义菜单做行内字体; 声音走默认菜单,
+            -- 播放由 setting 的值变化回调负责, 这样怀旧服也能用.
+            if dataTbl.mediaType == lib.MediaType.FONT and IS_MAINLINE_OR_FOREVER
+                and type(Settings.CreateDropdownButton) == "function"
+                and type(MenuConstants) == "table"
+                and MenuConstants.VerticalGridDirection then
+                initializer.customMenuGenerator = GenerateFontMenu
+            end
+
+            -- 用 CreateDropdownInitializer + layout:AddInitializer 代替 Settings.CreateDropdown,
+            -- 这样 customMenuGenerator 在控件被同步初始化之前就已经挂好.
+            layout:AddInitializer(initializer)
 
             return setting, initializer
         end

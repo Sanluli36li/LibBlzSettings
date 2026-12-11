@@ -4,6 +4,9 @@
 [Getting Started](https://github.com/Sanluli36li/LibBlzSettings/wiki/Getting-Started)  
 [开始使用](https://github.com/Sanluli36li/LibBlzSettings/wiki/%E5%BC%80%E5%A7%8B%E4%BD%BF%E7%94%A8)  
 
+## Supported clients
+Retail 12.1.7, Forever 1.60.x, the current Classic Era / TBC / Wrath / Cata / Mists clients, and Titan Reforged 3.80.x. Font, background, border and statusbar previews, plus sound playback, work on all of them; the inline font preview is Retail/Forever only.
+
 ## Examples
 Here are two usage examples of this library for reference:
 
