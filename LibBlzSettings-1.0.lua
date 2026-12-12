@@ -5,7 +5,7 @@
     This library is based on the Blizzard Settings API and is used to quickly serialize tables into Blizzard Vertical Settings Categories.
 ]]
 
-local MAJOR, MINOR = "LibBlzSettings-1.0", 12010703
+local MAJOR, MINOR = "LibBlzSettings-1.0", 12010704
 
 local LibBlzSettings = LibStub:NewLibrary(MAJOR, MINOR)
 
@@ -998,6 +998,20 @@ local CONTROL_TYPE_METADATA = {
         end
     }
 }
+
+-- CONTROL_TYPE_METADATA 必须挂在库表上, 并在重建内置表后合并旧表:
+-- LibStub 载入更高 MINOR 时会重新执行本文件, 局部的 CONTROL_TYPE_METADATA
+-- 会变成一张新表; 如果不合并, 旧版本通过 RegisterControl 注册的自定义控件
+-- 就会丢失, 已经注册的分类在重新构建控件时找不到 metadata.
+local previousControlMetadata = LibBlzSettings.CONTROL_TYPE_METADATA
+if type(previousControlMetadata) == "table" then
+    for controlType, metadata in pairs(previousControlMetadata) do
+        if CONTROL_TYPE_METADATA[controlType] == nil then
+            CONTROL_TYPE_METADATA[controlType] = metadata
+        end
+    end
+end
+LibBlzSettings.CONTROL_TYPE_METADATA = CONTROL_TYPE_METADATA
 
 -- 挂在库表上: LibStub 载入更高 MINOR 时会重新执行本文件, 若用局部表, 旧分类的引用就丢了,
 -- 之后 OpenToCategory 再也找不到它们
